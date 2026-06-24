@@ -8,7 +8,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.optim as optim
-from PIL import Image
+from PIL import Image, ImageOps
 from torch.utils.data import DataLoader, Dataset
 from torchvision.transforms import functional as TF
 
@@ -47,7 +47,7 @@ class DemoBrainTumorDataset(Dataset):
         image_path = self.image_paths[index]
         mask_path = self.mask_dir / image_path.name
 
-        image = Image.open(image_path).convert("L")
+        image = ImageOps.autocontrast(Image.open(image_path).convert("L"))
         mask = Image.open(mask_path).convert("L")
 
         image = image.resize((self.image_size, self.image_size), Image.Resampling.BILINEAR)

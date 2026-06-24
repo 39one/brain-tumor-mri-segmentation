@@ -111,7 +111,18 @@ def select_demo_sample(evt: gr.SelectData):
 def format_metrics(result: dict) -> str:
     area_percent = result["area_ratio"] * 100
     max_prob = result["max_probability"] * 100
+    avg_prob = result["average_probability"] * 100
     mean_prob = result["mean_probability"] * 100
+    if result["ground_truth_found"]:
+        ground_truth_summary = f"""
+  <p><strong>真实标注 Mask：</strong> 已找到</p>
+  <p><strong>与真实 Mask 的 Dice：</strong> {result["ground_truth_dice"]:.4f}</p>
+  <p><strong>与真实 Mask 的 IoU：</strong> {result["ground_truth_iou"]:.4f}</p>
+"""
+    else:
+        ground_truth_summary = """
+  <p><strong>真实标注：</strong> 未找到，无法计算 Dice / IoU</p>
+"""
 
     return f"""
 <div class="metric-panel">
@@ -122,7 +133,9 @@ def format_metrics(result: dict) -> str:
   <p><strong>分割阈值：</strong> {result["threshold"]:.2f}</p>
   <p><strong>预测肿瘤面积占比：</strong> {area_percent:.2f}%</p>
   <p><strong>最大预测概率：</strong> {max_prob:.2f}%</p>
+  <p><strong>平均预测概率：</strong> {avg_prob:.2f}%</p>
   <p><strong>掩膜区域平均概率：</strong> {mean_prob:.2f}%</p>
+  {ground_truth_summary}
   <p class="note">{result["model_description"]}</p>
 </div>
 """
@@ -139,6 +152,7 @@ def run_analysis(input_image, model_name: str, threshold: float):
         result["mask"],
         result["heatmap"],
         result["overlay"],
+        result["ground_truth_mask"],
         format_metrics(result),
     )
 
@@ -199,6 +213,8 @@ with gr.Blocks(title=APP_TITLE) as demo:
                     overlay_view = gr.Image(type="pil", label="分割叠加图")
                 with gr.Row():
                     mask_view = gr.Image(type="pil", label="预测分割掩膜")
+                    ground_truth_view = gr.Image(type="pil", label="真实标注 Mask")
+                with gr.Row():
                     heatmap_view = gr.Image(type="pil", label="概率热力图")
                 metrics_view = gr.HTML(label="预测结果摘要")
 
@@ -232,7 +248,7 @@ with gr.Blocks(title=APP_TITLE) as demo:
     analyze_btn.click(
         fn=run_analysis,
         inputs=[input_image, model_choice, threshold],
-        outputs=[original_view, mask_view, heatmap_view, overlay_view, metrics_view],
+        outputs=[original_view, mask_view, heatmap_view, overlay_view, ground_truth_view, metrics_view],
     )
     input_image.change(
         fn=preview_uploaded_image,

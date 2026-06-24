@@ -20,6 +20,10 @@ pdf/
 .gradio/
 outputs/
 results/
+checkpoints/
+demo_samples/
+sanity_checks/
+evaluation_outputs/
 
 demo_datasets/**/*.png
 !demo_datasets/README.md

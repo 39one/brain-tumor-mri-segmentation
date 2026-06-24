@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass
 from functools import lru_cache
 from os import PathLike
@@ -8,7 +9,7 @@ from typing import Any, Dict, Tuple
 
 import numpy as np
 import torch
-from PIL import Image, ImageFilter, UnidentifiedImageError
+from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 from torchvision import transforms as T
 
 from unet_model import SimpleUNet
@@ -22,6 +23,7 @@ except ImportError:  # pragma: no cover - handled at runtime for clearer UI erro
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_SIZE = (128, 128)
 ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+MANIFEST_PATH = BASE_DIR / "demo_datasets" / "manifest.csv"
 
 
 @dataclass(frozen=True)
@@ -140,7 +142,7 @@ def _preprocess(image: Image.Image, architecture: str) -> torch.Tensor:
         return transform(image.convert("RGB")).unsqueeze(0)
 
     transform = T.Compose([T.Resize(IMAGE_SIZE), T.ToTensor()])
-    return transform(image.convert("L")).unsqueeze(0)
+    return transform(ImageOps.autocontrast(image.convert("L"))).unsqueeze(0)
 
 
 def _probability_from_output(output: torch.Tensor, architecture: str) -> np.ndarray:
@@ -186,6 +188,82 @@ def _path_from_upload(upload: Any) -> Path | None:
     return None
 
 
+def _resolve_path(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except OSError:
+        return path
+
+
+@lru_cache(maxsize=1)
+def _manifest_mask_index() -> dict[str, Path]:
+    if not MANIFEST_PATH.exists():
+        return {}
+
+    index: dict[str, Path] = {}
+    with MANIFEST_PATH.open(newline="", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+        for row in reader:
+            mask_value = row.get("mask_output_path") or row.get("original_mask_path")
+            if not mask_value:
+                continue
+
+            mask_path = BASE_DIR / mask_value
+            image_values = [
+                row.get("image_output_path"),
+                row.get("original_image_path"),
+                row.get("output_path"),
+            ]
+            for value in image_values:
+                if not value:
+                    continue
+                image_path = BASE_DIR / value
+                index[str(_resolve_path(image_path)).lower()] = mask_path
+                index[image_path.name.lower()] = mask_path
+
+            original_filename = row.get("original_filename")
+            if original_filename:
+                index[original_filename.lower()] = mask_path
+
+    return index
+
+
+def _find_manifest_mask(image_path: Path) -> Path | None:
+    index = _manifest_mask_index()
+    resolved_key = str(_resolve_path(image_path)).lower()
+    name_key = image_path.name.lower()
+    mask_path = index.get(resolved_key) or index.get(name_key)
+    if mask_path and mask_path.exists():
+        return mask_path
+    return None
+
+
+def find_ground_truth_mask_path(image_input: Any) -> Path | None:
+    image_path = _path_from_upload(image_input)
+    if image_path is None:
+        return None
+
+    manifest_mask = _find_manifest_mask(image_path)
+    if manifest_mask is not None:
+        return manifest_mask
+
+    if image_path.parent.name == "images":
+        sibling_mask = image_path.parent.parent / "masks" / image_path.name
+        if sibling_mask.exists():
+            return sibling_mask
+
+    direct_mask = image_path.with_name(f"{image_path.stem}_mask{image_path.suffix}")
+    if direct_mask.exists():
+        return direct_mask
+
+    for extension in ALLOWED_IMAGE_EXTENSIONS:
+        candidate = image_path.with_name(f"{image_path.stem}_mask{extension}")
+        if candidate.exists():
+            return candidate
+
+    return None
+
+
 def load_mri_image(image_input: Any) -> Image.Image:
     if image_input is None:
         raise ValueError("请先上传一张 MRI 图像。")
@@ -214,6 +292,22 @@ def make_preview_image(image_input: Any) -> Image.Image:
     return _normalize_for_display(load_mri_image(image_input).convert("RGB"))
 
 
+def _load_ground_truth_mask(image_input: Any, size: tuple[int, int]) -> tuple[Image.Image | None, Path | None]:
+    mask_path = find_ground_truth_mask_path(image_input)
+    if mask_path is None:
+        return None, None
+
+    try:
+        with Image.open(mask_path) as image:
+            mask = image.convert("L")
+    except (FileNotFoundError, UnidentifiedImageError, OSError):
+        return None, None
+
+    mask = mask.resize(size, Image.Resampling.NEAREST)
+    mask_arr = (np.asarray(mask) > 0).astype(np.uint8) * 255
+    return Image.fromarray(mask_arr, mode="L"), mask_path
+
+
 def _make_mask(probability: np.ndarray, size: tuple[int, int], threshold: float) -> Image.Image:
     mask = (probability >= threshold).astype(np.uint8) * 255
     return Image.fromarray(mask, mode="L").resize(size, Image.Resampling.NEAREST)
@@ -240,6 +334,19 @@ def _make_overlay(original: Image.Image, mask: Image.Image, heatmap: Image.Image
     return Image.fromarray(np.clip(overlay, 0, 255).astype(np.uint8))
 
 
+def _mask_comparison_metrics(predicted_mask: Image.Image, ground_truth_mask: Image.Image) -> tuple[float, float]:
+    predicted = np.asarray(predicted_mask) > 0
+    truth = np.asarray(ground_truth_mask) > 0
+    intersection = float(np.logical_and(predicted, truth).sum())
+    predicted_area = float(predicted.sum())
+    truth_area = float(truth.sum())
+    union = float(np.logical_or(predicted, truth).sum())
+    smooth = 1.0
+    dice = (2.0 * intersection + smooth) / (predicted_area + truth_area + smooth)
+    iou = (intersection + smooth) / (union + smooth)
+    return dice, iou
+
+
 def predict_mri(image: Any, model_name: str, threshold: float = 0.5) -> dict:
     threshold = float(np.clip(threshold, 0.01, 0.99))
     original = load_mri_image(image).convert("RGB")
@@ -253,6 +360,11 @@ def predict_mri(image: Any, model_name: str, threshold: float = 0.5) -> dict:
     mask = _make_mask(probability, original.size, threshold)
     heatmap = _make_heatmap(probability, original.size)
     overlay = _make_overlay(original, mask, heatmap)
+    ground_truth_mask, ground_truth_path = _load_ground_truth_mask(image, original.size)
+    gt_dice = None
+    gt_iou = None
+    if ground_truth_mask is not None:
+        gt_dice, gt_iou = _mask_comparison_metrics(mask, ground_truth_mask)
 
     prob_resized = np.asarray(
         Image.fromarray((probability * 255).astype(np.uint8), mode="L").resize(
@@ -262,6 +374,7 @@ def predict_mri(image: Any, model_name: str, threshold: float = 0.5) -> dict:
     mask_bool = np.asarray(mask) > 0
     area_ratio = float(mask_bool.mean())
     max_probability = float(prob_resized.max())
+    average_probability = float(prob_resized.mean())
     mean_probability = float(prob_resized[mask_bool].mean()) if mask_bool.any() else 0.0
     status = "检测到疑似肿瘤区域" if area_ratio > 0 else "未检测到明显肿瘤区域"
 
@@ -270,9 +383,15 @@ def predict_mri(image: Any, model_name: str, threshold: float = 0.5) -> dict:
         "mask": mask,
         "heatmap": heatmap,
         "overlay": overlay,
+        "ground_truth_mask": ground_truth_mask.convert("RGB") if ground_truth_mask is not None else None,
+        "ground_truth_found": ground_truth_mask is not None,
+        "ground_truth_path": str(ground_truth_path) if ground_truth_path is not None else None,
+        "ground_truth_dice": gt_dice,
+        "ground_truth_iou": gt_iou,
         "status": status,
         "area_ratio": area_ratio,
         "max_probability": max_probability,
+        "average_probability": average_probability,
         "mean_probability": mean_probability,
         "model": config.display_name,
         "model_description": config.description,
