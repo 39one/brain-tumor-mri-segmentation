@@ -59,6 +59,12 @@ MODEL_REGISTRY: Dict[str, ModelConfig] = {
         architecture="simple_unet",
         description="使用 demo_datasets/train_samples 和 val_samples 新训练的轻量级 U-Net 模型。",
     ),
+    "ResNet34 U-Net（本次训练）": ModelConfig(
+        display_name="ResNet34 U-Net（本次训练）",
+        weight_file="checkpoints/best_demo_resnet34_unet.pth",
+        architecture="resnet34_unet",
+        description="使用 demo_datasets/train_samples 和 val_samples 新训练的 ResNet34 U-Net 模型。",
+    ),
 }
 
 
