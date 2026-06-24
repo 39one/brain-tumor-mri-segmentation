@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+from os import PathLike
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 import numpy as np
 import torch
-from PIL import Image, ImageFilter
+from PIL import Image, ImageFilter, UnidentifiedImageError
 from torchvision import transforms as T
 
 from unet_model import SimpleUNet
@@ -20,6 +21,7 @@ except ImportError:  # pragma: no cover - handled at runtime for clearer UI erro
 
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_SIZE = (128, 128)
+ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 
 @dataclass(frozen=True)
@@ -31,23 +33,23 @@ class ModelConfig:
 
 
 MODEL_REGISTRY: Dict[str, ModelConfig] = {
-    "ResNet34 U-Net (recommended)": ModelConfig(
-        display_name="ResNet34 U-Net (recommended)",
+    "ResNet34 U-Net（推荐）": ModelConfig(
+        display_name="ResNet34 U-Net（推荐）",
         weight_file="extreme_brain_ResNet34unet.pth",
         architecture="resnet34_unet",
-        description="3-channel MRI segmentation model trained with a ResNet34 encoder.",
+        description="使用 ResNet34 编码器训练的 3 通道 MRI 肿瘤分割模型。",
     ),
-    "Simple U-Net - real data": ModelConfig(
-        display_name="Simple U-Net - real data",
+    "Simple U-Net（真实数据）": ModelConfig(
+        display_name="Simple U-Net（真实数据）",
         weight_file="real_brain_unet.pth",
         architecture="simple_unet",
-        description="Lightweight 1-channel U-Net baseline trained on paired MRI masks.",
+        description="基于真实 MRI 图像及其配对掩膜训练的轻量级 1 通道 U-Net 基线模型。",
     ),
-    "Simple U-Net - extreme": ModelConfig(
-        display_name="Simple U-Net - extreme",
+    "Simple U-Net（增强数据）": ModelConfig(
+        display_name="Simple U-Net（增强数据）",
         weight_file="extreme_brain_unet.pth",
         architecture="simple_unet",
-        description="Lightweight 1-channel U-Net variant from the extended training run.",
+        description="使用增强训练数据得到的轻量级 1 通道 U-Net 模型。",
     ),
 }
 
@@ -64,7 +66,7 @@ def available_models() -> list[str]:
 def default_model_name() -> str:
     models = available_models()
     if not models:
-        raise RuntimeError("No supported model is available in the current environment.")
+        raise RuntimeError("当前环境中没有可用的支持模型。")
     return models[0]
 
 
@@ -82,19 +84,19 @@ def _safe_torch_load(path: Path, device: torch.device):
 @lru_cache(maxsize=3)
 def load_model(model_name: str) -> Tuple[torch.nn.Module, ModelConfig, torch.device]:
     if model_name not in MODEL_REGISTRY:
-        raise ValueError(f"Unknown model: {model_name}")
+        raise ValueError(f"未知模型：{model_name}")
 
     config = MODEL_REGISTRY[model_name]
     weight_path = BASE_DIR / config.weight_file
     if not weight_path.exists():
-        raise FileNotFoundError(f"Model weight file not found: {weight_path.name}")
+        raise FileNotFoundError(f"未找到模型权重文件：{weight_path.name}")
 
     device = get_device()
     if config.architecture == "resnet34_unet":
         if smp is None:
             raise RuntimeError(
-                "segmentation-models-pytorch is not installed. "
-                "Install dependencies from requirements.txt before running the web demo."
+                "当前环境未安装 segmentation-models-pytorch。"
+                "请先安装项目依赖后再运行网页演示。"
             )
         model = smp.Unet(
             encoder_name="resnet34",
@@ -105,7 +107,7 @@ def load_model(model_name: str) -> Tuple[torch.nn.Module, ModelConfig, torch.dev
     elif config.architecture == "simple_unet":
         model = SimpleUNet()
     else:
-        raise ValueError(f"Unsupported architecture: {config.architecture}")
+        raise ValueError(f"不支持的模型结构：{config.architecture}")
 
     state_dict = _safe_torch_load(weight_path, device)
     model.load_state_dict(state_dict)
@@ -147,6 +149,59 @@ def _normalize_for_display(image: Image.Image) -> Image.Image:
     return Image.fromarray(arr)
 
 
+def _image_from_array(array: np.ndarray) -> Image.Image:
+    arr = np.asarray(array)
+    if arr.dtype != np.uint8:
+        arr = arr.astype(np.float32)
+        if arr.size and arr.max() <= 1.0:
+            arr = arr * 255.0
+        arr = np.clip(arr, 0, 255).astype(np.uint8)
+    return Image.fromarray(arr)
+
+
+def _path_from_upload(upload: Any) -> Path | None:
+    if isinstance(upload, (str, Path, PathLike)):
+        return Path(upload)
+    if isinstance(upload, dict):
+        for key in ("path", "name"):
+            value = upload.get(key)
+            if value:
+                return Path(value)
+    for attr in ("path", "name"):
+        value = getattr(upload, attr, None)
+        if value:
+            return Path(value)
+    return None
+
+
+def load_mri_image(image_input: Any) -> Image.Image:
+    if image_input is None:
+        raise ValueError("请先上传一张 MRI 图像。")
+
+    if isinstance(image_input, Image.Image):
+        return image_input.copy()
+
+    if isinstance(image_input, np.ndarray):
+        return _image_from_array(image_input)
+
+    image_path = _path_from_upload(image_input)
+    if image_path is None:
+        raise ValueError("图像读取失败，请确认文件格式是否为 png、jpg、jpeg、tif 或 tiff。")
+
+    if image_path.suffix.lower() and image_path.suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS:
+        raise ValueError("图像读取失败，请确认文件格式是否为 png、jpg、jpeg、tif 或 tiff。")
+
+    try:
+        with Image.open(image_path) as image:
+            return image.copy()
+    except (FileNotFoundError, UnidentifiedImageError, OSError) as exc:
+        raise ValueError("图像读取失败，请确认文件格式是否为 png、jpg、jpeg、tif 或 tiff。") from exc
+
+
+def make_preview_image(image_input: Any) -> Image.Image:
+    return _normalize_for_display(load_mri_image(image_input).convert("RGB"))
+
+
 def _make_mask(probability: np.ndarray, size: tuple[int, int], threshold: float) -> Image.Image:
     mask = (probability >= threshold).astype(np.uint8) * 255
     return Image.fromarray(mask, mode="L").resize(size, Image.Resampling.NEAREST)
@@ -173,12 +228,9 @@ def _make_overlay(original: Image.Image, mask: Image.Image, heatmap: Image.Image
     return Image.fromarray(np.clip(overlay, 0, 255).astype(np.uint8))
 
 
-def predict_mri(image: Image.Image, model_name: str, threshold: float = 0.5) -> dict:
-    if image is None:
-        raise ValueError("Please upload an MRI image before running inference.")
-
+def predict_mri(image: Any, model_name: str, threshold: float = 0.5) -> dict:
     threshold = float(np.clip(threshold, 0.01, 0.99))
-    original = image.convert("RGB")
+    original = load_mri_image(image).convert("RGB")
     model, config, device = load_model(model_name)
     tensor = _preprocess(original, config.architecture).to(device)
 
@@ -199,7 +251,7 @@ def predict_mri(image: Image.Image, model_name: str, threshold: float = 0.5) -> 
     area_ratio = float(mask_bool.mean())
     max_probability = float(prob_resized.max())
     mean_probability = float(prob_resized[mask_bool].mean()) if mask_bool.any() else 0.0
-    status = "Suspicious tumor region detected" if area_ratio > 0 else "No region above threshold"
+    status = "检测到疑似肿瘤区域" if area_ratio > 0 else "未检测到明显肿瘤区域"
 
     return {
         "original": _normalize_for_display(original),

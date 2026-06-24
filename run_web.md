@@ -12,6 +12,12 @@ pip install -r requirements.txt
 
 ## 2. 启动网页
 
+如果需要先整理网页演示样例和三类演示数据集，运行：
+
+```bash
+python prepare_demo_datasets.py
+```
+
 ```bash
 python app_web.py
 ```
@@ -24,17 +30,28 @@ http://127.0.0.1:7860
 
 ## 3. 推荐演示方式
 
-1. 选择默认模型 `ResNet34 U-Net (recommended)`。
-2. 上传一张 MRI 切片，或使用页面下方的示例图片。
-3. 点击 `Run Analysis`。
-4. 展示四个结果区域：
-   - Original MRI
-   - Predicted Mask
-   - Probability Heatmap
-   - Overlay
-5. 调整 `Segmentation threshold`，观察预测 mask 的变化。
+1. 优先使用页面中的“演示样例 MRI 切片”缩略图，或上传一张 `.png/.jpg/.jpeg/.tif/.tiff` MRI 切片。
+2. 上传后左侧“上传图像预览”会显示后端读取并转换后的预览图，不依赖浏览器直接预览 tif。
+3. 选择默认模型 `ResNet34 U-Net（推荐）`。
+4. 点击 `开始分析`。
+5. 展示四个结果区域：
+   - 原始 MRI 图像
+   - 预测分割掩膜
+   - 概率热力图
+   - 分割叠加图
+6. 调整 `分割阈值`，观察预测 mask 的变化。
 
-## 4. 常见问题
+## 4. Demo 数据集
+
+运行 `python prepare_demo_datasets.py` 后会生成：
+
+- `demo_datasets/test_samples/`：开发自测，用于检查网页、推理流程、上传预览和模型输出是否正常。
+- `demo_datasets/exam_samples/`：面试盲测流程，用于模拟面试官临时抽图测试，平时不要拿来调页面效果。
+- `demo_datasets/realworld_samples/`：录屏演示和简历展示，网页 Demo 默认优先使用这里的前 3-6 张 PNG。
+
+该划分主要用于项目演示、功能测试和面试盲测流程，不代表严格医学模型评估。
+
+## 5. 常见问题
 
 ### 找不到模型文件
 
@@ -68,6 +85,6 @@ pip install -r requirements.txt
 demo.launch(server_name="127.0.0.1", server_port=7861, share=False)
 ```
 
-## 5. 说明
+## 6. 说明
 
 该 Demo 使用已有 `.pth` 权重进行推理，不会重新训练模型，也不会修改数据集、PDF 报告或模型文件。

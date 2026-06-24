@@ -44,6 +44,7 @@
 .
 ├── app_web.py                         # Gradio 网页 Demo 入口
 ├── inference.py                       # 模型加载、预处理、推理和可视化封装
+├── prepare_demo_datasets.py           # 将原始 MRI 数据整理为演示用 PNG 数据集
 ├── unet_model.py                      # 手写轻量 U-Net 模型定义
 ├── train_real_data_extreme.py         # ResNet34-UNet 训练脚本
 ├── train_real_data.py                 # SimpleUNet 真实数据训练脚本
@@ -51,6 +52,7 @@
 ├── test_visualize.py                  # 分割结果可视化脚本
 ├── test_heatmap.py                    # 特征热力图实验脚本
 ├── brain_tumor_dataset/               # MRI 图像与 mask 数据集
+├── demo_datasets/                     # 由脚本生成的演示/自测/盲测 PNG 数据
 ├── data/                              # NIfTI 示例数据
 ├── pdf/                               # 训练或实验报告
 ├── *.pth                              # 已训练模型权重
@@ -68,6 +70,14 @@ pip install -r requirements.txt
 
 2. 启动网页 Demo：
 
+如需先整理演示数据集，运行：
+
+```bash
+python prepare_demo_datasets.py
+```
+
+脚本会读取 `brain_tumor_dataset`，复制并转换 PNG 到 `demo_datasets/`，不会移动或删除原始数据。
+
 ```bash
 python app_web.py
 ```
@@ -80,12 +90,25 @@ http://127.0.0.1:7860
 
 ## 演示流程
 
-1. 打开网页后确认标题为 `Brain Tumor MRI Analysis System`。
-2. 上传一张脑部 MRI 切片，或点击页面中的示例图片。
-3. 选择默认模型 `ResNet34 U-Net (recommended)`。
-4. 点击 `Run Analysis`。
-5. 查看原图、预测 mask、概率热力图、叠加图和分割指标。
-6. 调整阈值观察 mask 区域变化。
+1. 打开网页后确认标题为 `脑肿瘤 MRI 智能分割分析系统`。
+2. 上传一张脑部 MRI 切片，或点击页面中的“演示样例 MRI 切片”缩略图。
+3. 左侧“上传图像预览”会显示后端转换后的 MRI 预览图，支持 `.png/.jpg/.jpeg/.tif/.tiff`。
+4. 选择默认模型 `ResNet34 U-Net（推荐）`。
+5. 点击 `开始分析`。
+6. 查看原图、预测 mask、概率热力图、叠加图和分割指标。
+7. 调整阈值观察 mask 区域变化。
+
+## Demo 数据集划分
+
+运行 `python prepare_demo_datasets.py` 后会生成：
+
+- `demo_datasets/test_samples/`：开发自测，用于检查网页、推理流程、上传预览和模型输出是否正常。
+- `demo_datasets/exam_samples/`：面试盲测流程，用于模拟临时抽图测试，平时不要拿来调页面效果。
+- `demo_datasets/realworld_samples/`：录屏演示和简历展示，优先选择 mask 区域更明显、图像对比度更适合展示的样例。
+
+网页 Demo 默认优先使用 `demo_datasets/realworld_samples/` 中前 3-6 张 PNG 作为样例缩略图；如果该目录不存在，会回退到 `demo_samples/` 的少量 PNG 样例。
+
+该划分主要用于项目演示、功能测试和面试盲测流程，不代表严格医学模型评估。如果当前模型已经使用 `brain_tumor_dataset` 训练过，`exam_samples` 不能被宣称为严格意义上的独立测试集。
 
 ## 简历描述示例
 

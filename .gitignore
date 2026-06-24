@@ -20,3 +20,7 @@ pdf/
 .gradio/
 outputs/
 results/
+
+demo_datasets/**/*.png
+!demo_datasets/README.md
+!demo_datasets/manifest.csv
