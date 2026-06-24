@@ -102,13 +102,21 @@ http://127.0.0.1:7860
 
 运行 `python prepare_demo_datasets.py` 后会生成：
 
-- `demo_datasets/test_samples/`：开发自测，用于检查网页、推理流程、上传预览和模型输出是否正常。
-- `demo_datasets/exam_samples/`：面试盲测流程，用于模拟临时抽图测试，平时不要拿来调页面效果。
-- `demo_datasets/realworld_samples/`：录屏演示和简历展示，优先选择 mask 区域更明显、图像对比度更适合展示的样例。
+- `demo_datasets/train_samples/images` 和 `demo_datasets/train_samples/masks`：训练集，用于模型参数学习。
+- `demo_datasets/val_samples/images` 和 `demo_datasets/val_samples/masks`：验证集，用于训练过程中调参、早停和保存最佳模型。
+- `demo_datasets/exam_samples/images` 和 `demo_datasets/exam_samples/masks`：考试/盲测集，用于训练完成后的最终测试、面试现场演示和网页样例入口，不参与训练和验证。
 
-网页 Demo 默认优先使用 `demo_datasets/realworld_samples/` 中前 3-6 张 PNG 作为样例缩略图；如果该目录不存在，会回退到 `demo_samples/` 的少量 PNG 样例。
+网页 Demo 默认优先使用 `demo_datasets/exam_samples/images/` 中前 3-6 张 PNG 作为样例缩略图；如果该目录不存在，会回退到 `demo_samples/` 的少量 PNG 样例。
 
 该划分主要用于项目演示、功能测试和面试盲测流程，不代表严格医学模型评估。如果当前模型已经使用 `brain_tumor_dataset` 训练过，`exam_samples` 不能被宣称为严格意义上的独立测试集。
+
+整理完成后可以运行以下命令训练新的 Simple U-Net 基线模型：
+
+```bash
+python train_demo_unet.py
+```
+
+最佳模型会保存到 `checkpoints/best_demo_unet.pth`。
 
 ## 简历描述示例
 

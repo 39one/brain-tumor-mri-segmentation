@@ -11,7 +11,7 @@ DEFAULT_MODEL = default_model_name()
 BASE_DIR = Path(__file__).resolve().parent
 DATASET_ROOT = BASE_DIR / "brain_tumor_dataset" / "data"
 DEMO_SAMPLE_DIR = BASE_DIR / "demo_samples"
-DEMO_REALWORLD_DIR = BASE_DIR / "demo_datasets" / "realworld_samples"
+DEMO_EXAM_IMAGE_DIR = BASE_DIR / "demo_datasets" / "exam_samples" / "images"
 
 
 CSS = """
@@ -81,8 +81,8 @@ def prepare_demo_samples(max_items: int = 6) -> list[Path]:
 
 
 def get_demo_sample_paths(max_items: int = 6) -> list[Path]:
-    if DEMO_REALWORLD_DIR.exists():
-        paths = sorted(DEMO_REALWORLD_DIR.glob("*.png"))[:max_items]
+    if DEMO_EXAM_IMAGE_DIR.exists():
+        paths = sorted(DEMO_EXAM_IMAGE_DIR.glob("*.png"))[:max_items]
         if paths:
             return paths
     return prepare_demo_samples(max_items=max_items)

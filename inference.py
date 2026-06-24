@@ -51,13 +51,25 @@ MODEL_REGISTRY: Dict[str, ModelConfig] = {
         architecture="simple_unet",
         description="使用增强训练数据得到的轻量级 1 通道 U-Net 模型。",
     ),
+    "Simple U-Net（本次训练）": ModelConfig(
+        display_name="Simple U-Net（本次训练）",
+        weight_file="checkpoints/best_demo_unet.pth",
+        architecture="simple_unet",
+        description="使用 demo_datasets/train_samples 和 val_samples 新训练的轻量级 U-Net 模型。",
+    ),
 }
+
+
+def _model_weight_path(config: ModelConfig) -> Path:
+    return BASE_DIR / config.weight_file
 
 
 def available_models() -> list[str]:
     models = []
     for name, config in MODEL_REGISTRY.items():
         if config.architecture == "resnet34_unet" and smp is None:
+            continue
+        if not _model_weight_path(config).exists():
             continue
         models.append(name)
     return models
@@ -87,7 +99,7 @@ def load_model(model_name: str) -> Tuple[torch.nn.Module, ModelConfig, torch.dev
         raise ValueError(f"未知模型：{model_name}")
 
     config = MODEL_REGISTRY[model_name]
-    weight_path = BASE_DIR / config.weight_file
+    weight_path = _model_weight_path(config)
     if not weight_path.exists():
         raise FileNotFoundError(f"未找到模型权重文件：{weight_path.name}")
 
