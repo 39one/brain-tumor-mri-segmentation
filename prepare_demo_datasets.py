@@ -260,7 +260,6 @@ def main() -> None:
     print(f"val_samples: {counts.get('val', 0)}")
     print(f"exam_samples: {counts.get('exam', 0)}")
     print("已生成 manifest.csv 和 README.md")
-    print("注意：脚本不会删除旧的 test_samples 或 realworld_samples；如确认不再需要，可手动清理。")
 
 
 if __name__ == "__main__":

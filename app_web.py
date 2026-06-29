@@ -7,7 +7,9 @@ from inference import available_models, default_model_name, make_preview_image, 
 
 
 APP_TITLE = "脑肿瘤 MRI 智能分割分析系统"
-DEFAULT_MODEL = default_model_name()
+PREFERRED_MODEL = "ResNet34 U-Net（本次训练）"
+AVAILABLE_MODELS = available_models()
+DEFAULT_MODEL = PREFERRED_MODEL if PREFERRED_MODEL in AVAILABLE_MODELS else default_model_name()
 BASE_DIR = Path(__file__).resolve().parent
 DATASET_ROOT = BASE_DIR / "brain_tumor_dataset" / "data"
 DEMO_SAMPLE_DIR = BASE_DIR / "demo_samples"
@@ -105,7 +107,7 @@ def select_demo_sample(evt: gr.SelectData):
         raise gr.Error("示例图片选择失败，请重新选择。")
     sample_path = str(sample_paths[index])
     preview, status = preview_uploaded_image(sample_path)
-    return sample_path, preview, status, DEFAULT_MODEL, 0.5
+    return sample_path, preview, status
 
 
 def format_metrics(result: dict) -> str:
@@ -186,7 +188,7 @@ with gr.Blocks(title=APP_TITLE) as demo:
                 )
                 preview_status = gr.Markdown("请上传一张 png、jpg、jpeg、tif 或 tiff 格式的 MRI 图像。")
                 model_choice = gr.Dropdown(
-                    choices=available_models(),
+                    choices=AVAILABLE_MODELS,
                     value=DEFAULT_MODEL,
                     label="模型选择",
                 )
@@ -231,7 +233,7 @@ with gr.Blocks(title=APP_TITLE) as demo:
             )
             sample_gallery.select(
                 fn=select_demo_sample,
-                outputs=[input_image, input_preview, preview_status, model_choice, threshold],
+                outputs=[input_image, input_preview, preview_status],
             )
 
         gr.Markdown(
