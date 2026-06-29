@@ -32,6 +32,22 @@ class PairCheck:
     note: str
 
 
+@dataclass
+class DatasetCheckSummary:
+    total_pairs: int
+    split_counts: dict[str, int]
+    positive_samples: int
+    negative_samples: int
+    missing_paths: int
+    name_mismatch: int
+    size_mismatch: int
+    suspicious_alignment: int
+    conclusion: str
+    conclusion_detail: str
+    report_path: Path
+    visual_paths: list[Path]
+
+
 def _relative(path: Path) -> str:
     try:
         return path.relative_to(BASE_DIR).as_posix()
@@ -81,8 +97,11 @@ def check_pair(split: str, image_path: Path, mask_path: Path) -> PairCheck:
         same_size = image.size == mask.size
         mask_arr = np.asarray(mask)
         mask_empty = not bool((mask_arr > 0).any())
-        suspicious, alignment_note = _suspicious_alignment(image, mask)
-        notes.append(alignment_note)
+        if same_size:
+            suspicious, alignment_note = _suspicious_alignment(image, mask)
+            notes.append(alignment_note)
+        else:
+            notes.append("size_mismatch")
     else:
         if not image_exists:
             notes.append("image_missing")
@@ -111,9 +130,9 @@ def collect_checks() -> list[PairCheck]:
         image_value = row.get("image_output_path")
         mask_value = row.get("mask_output_path")
         split = row.get("split", "")
-        if not image_value or not mask_value:
-            continue
-        checks.append(check_pair(split, BASE_DIR / image_value, BASE_DIR / mask_value))
+        image_path = BASE_DIR / image_value if image_value else BASE_DIR / "__missing_image_path__"
+        mask_path = BASE_DIR / mask_value if mask_value else BASE_DIR / "__missing_mask_path__"
+        checks.append(check_pair(split, image_path, mask_path))
 
     return checks
 
@@ -204,24 +223,82 @@ def create_sanity_visuals(checks: list[PairCheck]) -> None:
             save_overlay_grid(check, output_path)
 
 
-def main() -> None:
-    checks = collect_checks()
-    write_reports(checks)
-    create_sanity_visuals(checks)
+def get_sanity_visual_paths(max_items: int = 9) -> list[Path]:
+    if max_items <= 0 or not OUTPUT_DIR.exists():
+        return []
 
-    total = len(checks)
+    selected: list[Path] = []
+    per_split = max(1, max_items // len(SPLITS))
+    for split in SPLITS:
+        selected.extend(sorted((OUTPUT_DIR / split).glob("*_overlay.png"))[:per_split])
+
+    if len(selected) < max_items:
+        remaining = [
+            path
+            for path in sorted(OUTPUT_DIR.glob("*/*_overlay.png"))
+            if path not in selected
+        ]
+        selected.extend(remaining[: max_items - len(selected)])
+    return selected[:max_items]
+
+
+def summarize_checks(checks: list[PairCheck]) -> DatasetCheckSummary:
+    split_counts = {split: sum(1 for check in checks if check.split == split) for split in SPLITS}
+    valid_pairs = [check for check in checks if check.image_exists and check.mask_exists]
     missing = sum(1 for check in checks if not check.image_exists or not check.mask_exists)
     name_mismatch = sum(1 for check in checks if not check.same_name)
-    size_mismatch = sum(1 for check in checks if not check.same_size)
-    empty_masks = sum(1 for check in checks if check.mask_empty)
+    size_mismatch = sum(1 for check in valid_pairs if not check.same_size)
     suspicious = sum(1 for check in checks if check.suspicious_alignment)
+    positive = sum(1 for check in valid_pairs if not check.mask_empty)
+    negative = sum(1 for check in valid_pairs if check.mask_empty)
 
-    print(f"total_pairs={total}")
-    print(f"missing_paths={missing}")
-    print(f"name_mismatch={name_mismatch}")
-    print(f"size_mismatch={size_mismatch}")
-    print(f"empty_masks={empty_masks}")
-    print(f"suspicious_alignment={suspicious}")
+    if missing or name_mismatch or size_mismatch:
+        conclusion = "失败"
+        conclusion_detail = "发现缺失路径、文件名不匹配或尺寸不匹配，请先修复数据问题。"
+    elif suspicious:
+        conclusion = "警告"
+        conclusion_detail = "基础配对检查通过，但存在需要人工复核的可疑空间对齐样本。"
+    else:
+        conclusion = "通过"
+        conclusion_detail = "图像与 Mask 的路径、文件名、尺寸和基础空间对齐检查均通过。"
+
+    return DatasetCheckSummary(
+        total_pairs=len(checks),
+        split_counts=split_counts,
+        positive_samples=positive,
+        negative_samples=negative,
+        missing_paths=missing,
+        name_mismatch=name_mismatch,
+        size_mismatch=size_mismatch,
+        suspicious_alignment=suspicious,
+        conclusion=conclusion,
+        conclusion_detail=conclusion_detail,
+        report_path=OUTPUT_DIR / "pair_check_summary.csv",
+        visual_paths=get_sanity_visual_paths(),
+    )
+
+
+def run_dataset_checks(generate_visuals: bool = True) -> DatasetCheckSummary:
+    checks = collect_checks()
+    write_reports(checks)
+    if generate_visuals:
+        create_sanity_visuals(checks)
+    return summarize_checks(checks)
+
+
+def main() -> None:
+    summary = run_dataset_checks()
+    print(f"total_pairs={summary.total_pairs}")
+    for split in SPLITS:
+        print(f"{split}_samples={summary.split_counts[split]}")
+    print(f"positive_samples={summary.positive_samples}")
+    print(f"negative_samples={summary.negative_samples}")
+    print(f"missing_paths={summary.missing_paths}")
+    print(f"name_mismatch={summary.name_mismatch}")
+    print(f"size_mismatch={summary.size_mismatch}")
+    print(f"empty_masks={summary.negative_samples}")
+    print(f"suspicious_alignment={summary.suspicious_alignment}")
+    print(f"conclusion={summary.conclusion}")
     print(f"sanity_outputs={OUTPUT_DIR}")
 
 

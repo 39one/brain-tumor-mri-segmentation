@@ -1,8 +1,11 @@
 from pathlib import Path
+from html import escape
 
 import gradio as gr
 from PIL import Image, ImageOps
 
+from check_dataset_pairs import DatasetCheckSummary, get_sanity_visual_paths, run_dataset_checks
+from evaluate_exam import MODEL_CONFIGS, ExamEvaluationSummary, load_evaluation_summary, run_exam_evaluation
 from inference import available_models, default_model_name, make_preview_image, predict_mri
 
 
@@ -14,12 +17,23 @@ BASE_DIR = Path(__file__).resolve().parent
 DATASET_ROOT = BASE_DIR / "brain_tumor_dataset" / "data"
 DEMO_SAMPLE_DIR = BASE_DIR / "demo_samples"
 DEMO_EXAM_IMAGE_DIR = BASE_DIR / "demo_datasets" / "exam_samples" / "images"
+EVAL_DISPLAY_TO_KEY = {config["display_name"]: key for key, config in MODEL_CONFIGS.items()}
+EVAL_MODEL_CHOICES = list(EVAL_DISPLAY_TO_KEY)
+EVAL_EXISTING_MODELS = [
+    config["display_name"] for config in MODEL_CONFIGS.values() if config["checkpoint"].exists()
+]
+DEFAULT_EVAL_MODEL = (
+    PREFERRED_MODEL
+    if PREFERRED_MODEL in EVAL_EXISTING_MODELS
+    else (EVAL_EXISTING_MODELS[0] if EVAL_EXISTING_MODELS else EVAL_MODEL_CHOICES[0])
+)
 
 
 CSS = """
 .app-shell {
     max-width: 1280px;
     margin: 0 auto;
+    overflow-x: hidden;
 }
 .hero {
     padding: 28px 30px;
@@ -57,6 +71,42 @@ CSS = """
     color: #526173;
     font-size: 14px;
 }
+.metric-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin: 10px 0;
+}
+.metric-card {
+    border: 1px solid #d7dee8;
+    border-radius: 6px;
+    padding: 12px;
+    background: #fbfcfe;
+    min-width: 0;
+}
+.metric-card.emphasis {
+    border-color: #2f7d58;
+    background: #f2fbf6;
+}
+.metric-label {
+    color: #526173;
+    font-size: 13px;
+}
+.metric-value {
+    color: #102033;
+    font-size: 22px;
+    font-weight: 700;
+    margin-top: 4px;
+}
+.metadata-panel {
+    border-left: 4px solid #4b6b88;
+    padding: 10px 14px;
+    background: #f7f9fc;
+    word-break: break-word;
+}
+.status-pass { color: #1f6f4a; }
+.status-warning { color: #9a6400; }
+.status-fail { color: #a32929; }
 """
 
 
@@ -159,6 +209,149 @@ def run_analysis(input_image, model_name: str, threshold: float):
     )
 
 
+def _metric_card(label: str, value: str, emphasis: bool = False) -> str:
+    emphasis_class = " emphasis" if emphasis else ""
+    return f"""
+    <div class="metric-card{emphasis_class}">
+      <div class="metric-label">{escape(label)}</div>
+      <div class="metric-value">{escape(value)}</div>
+    </div>
+    """
+
+
+def format_dataset_check_summary(summary: DatasetCheckSummary) -> str:
+    status_class = {"通过": "status-pass", "警告": "status-warning", "失败": "status-fail"}[summary.conclusion]
+    cards = [
+        _metric_card("总配对数量", str(summary.total_pairs)),
+        _metric_card("Positive 样本", str(summary.positive_samples), emphasis=True),
+        _metric_card("Negative / Empty Mask", str(summary.negative_samples)),
+        _metric_card("缺失路径", str(summary.missing_paths)),
+        _metric_card("文件名不匹配", str(summary.name_mismatch)),
+        _metric_card("尺寸不匹配", str(summary.size_mismatch)),
+        _metric_card("可疑对齐", str(summary.suspicious_alignment)),
+    ]
+    return f"""
+    <div class="metadata-panel">
+      <strong>检查结论：</strong>
+      <span class="{status_class}"><strong>{summary.conclusion}</strong></span>
+      <div class="note">{escape(summary.conclusion_detail)}</div>
+      <div class="note">详细报告：{escape(str(summary.report_path))}</div>
+    </div>
+    <div class="metric-grid">{''.join(cards)}</div>
+    """
+
+
+def dataset_split_rows(summary: DatasetCheckSummary) -> list[list]:
+    labels = {"train": "train_samples", "val": "val_samples", "exam": "exam_samples"}
+    return [[labels[split], summary.split_counts[split]] for split in ("train", "val", "exam")]
+
+
+def run_dataset_check_web():
+    try:
+        summary = run_dataset_checks(generate_visuals=True)
+        visual_paths = [str(path) for path in summary.visual_paths]
+        visual_message = f"已生成并加载 {len(visual_paths)} 张抽样叠加图。" if visual_paths else "检查已完成，但 sanity_checks 中没有可展示的抽样图。"
+        status = f"**运行状态：数据检查完成。** {visual_message}"
+        return status, format_dataset_check_summary(summary), dataset_split_rows(summary), visual_paths
+    except Exception as exc:
+        return f"**运行状态：数据检查失败。** {exc}", "", [], []
+
+
+def evaluation_table_rows(summary: ExamEvaluationSummary) -> list[list]:
+    return [
+        [group.label, group.sample_count, round(group.mean_dice, 6), round(group.mean_iou, 6)]
+        for group in summary.groups
+    ]
+
+
+def format_evaluation_summary(summary: ExamEvaluationSummary) -> str:
+    positive = summary.groups[1]
+    cards = [
+        _metric_card("Exam 样本总数", str(summary.total_samples)),
+        _metric_card("Positive 样本", str(summary.positive_samples), emphasis=True),
+        _metric_card("Negative 样本", str(summary.negative_samples)),
+        _metric_card("Positive Dice", f"{positive.mean_dice:.4f}", emphasis=True),
+        _metric_card("Positive IoU", f"{positive.mean_iou:.4f}", emphasis=True),
+    ]
+    return f"""
+    <div class="metadata-panel">
+      <div><strong>当前模型：</strong>{escape(summary.model_name)}</div>
+      <div><strong>Checkpoint：</strong>{escape(str(summary.checkpoint_path))}</div>
+      <div><strong>分割阈值：</strong>{summary.threshold:.2f}</div>
+      <div><strong>评估时间：</strong>{escape(summary.evaluated_at)}</div>
+      <div><strong>指标文件：</strong>{escape(str(summary.metrics_path))}</div>
+    </div>
+    <div class="metric-grid">{''.join(cards)}</div>
+    """
+
+
+def _evaluation_output_values(summary: ExamEvaluationSummary, status: str):
+    return (
+        status,
+        format_evaluation_summary(summary),
+        evaluation_table_rows(summary),
+        [str(path) for path in summary.best_visuals],
+        [str(path) for path in summary.worst_visuals],
+        summary.threshold,
+    )
+
+
+def _evaluation_error_values(prefix: str, exc: Exception):
+    return f"**运行状态：{prefix}。** {exc}", "", [], [], [], gr.skip()
+
+
+def _evaluation_model_key(model_name: str) -> str:
+    if model_name not in EVAL_DISPLAY_TO_KEY:
+        raise ValueError(f"未知评估模型：{model_name}")
+    return EVAL_DISPLAY_TO_KEY[model_name]
+
+
+def read_latest_evaluation_web(model_name: str):
+    try:
+        summary = load_evaluation_summary(_evaluation_model_key(model_name))
+        return _evaluation_output_values(summary, "**运行状态：已读取最近评估结果，未重新运行模型。**")
+    except Exception as exc:
+        return _evaluation_error_values("读取最近评估结果失败", exc)
+
+
+def rerun_evaluation_web(model_name: str, threshold: float, progress=gr.Progress()):
+    try:
+        model_key = _evaluation_model_key(model_name)
+
+        def report(value: float, description: str) -> None:
+            progress(value, desc=description)
+
+        summary = run_exam_evaluation(model_key, threshold=float(threshold), progress_callback=report)
+        return _evaluation_output_values(summary, "**运行状态：完整 Exam 评估完成，结果和图库已刷新。**")
+    except Exception as exc:
+        return _evaluation_error_values("完整 Exam 评估失败", exc)
+
+
+INITIAL_SANITY_PATHS = get_sanity_visual_paths()
+INITIAL_SANITY_STATUS = (
+    f"检测到 sanity_checks 中已有 {len(INITIAL_SANITY_PATHS)} 张抽样图；点击“运行数据检查”可刷新统计和图片。"
+    if INITIAL_SANITY_PATHS
+    else "尚未找到 sanity_checks 抽样图，请点击“运行数据检查”生成。"
+)
+
+try:
+    INITIAL_EVAL_SUMMARY = load_evaluation_summary(_evaluation_model_key(DEFAULT_EVAL_MODEL))
+    INITIAL_EVAL_VALUES = _evaluation_output_values(
+        INITIAL_EVAL_SUMMARY,
+        "**运行状态：已自动读取最近评估结果，未重新运行模型。**",
+    )
+except Exception as exc:
+    INITIAL_EVAL_SUMMARY = None
+    INITIAL_EVAL_VALUES = (
+        f"**运行状态：未找到可用的最近评估结果。** {exc}",
+        "",
+        [],
+        [],
+        [],
+        0.5,
+    )
+
+
 with gr.Blocks(title=APP_TITLE) as demo:
     with gr.Column(elem_classes=["app-shell"]):
         gr.HTML(
@@ -173,75 +366,174 @@ with gr.Blocks(title=APP_TITLE) as demo:
             """
         )
 
-        with gr.Row():
-            with gr.Column(scale=4):
-                gr.Markdown("### 输入")
-                input_image = gr.File(
-                    label="上传 MRI 图像",
-                    file_types=[".png", ".jpg", ".jpeg", ".tif", ".tiff"],
-                    type="filepath",
-                )
-                input_preview = gr.Image(
-                    type="pil",
-                    label="上传图像预览",
-                    interactive=False,
-                )
-                preview_status = gr.Markdown("请上传一张 png、jpg、jpeg、tif 或 tiff 格式的 MRI 图像。")
-                model_choice = gr.Dropdown(
-                    choices=AVAILABLE_MODELS,
-                    value=DEFAULT_MODEL,
-                    label="模型选择",
-                )
-                threshold = gr.Slider(
-                    minimum=0.05,
-                    maximum=0.95,
-                    value=0.5,
-                    step=0.05,
-                    label="分割阈值",
-                )
-                analyze_btn = gr.Button("开始分析", variant="primary")
+        with gr.Tabs():
+            with gr.Tab("单图分割分析"):
+                with gr.Row():
+                    with gr.Column(scale=4):
+                        gr.Markdown("### 输入")
+                        input_image = gr.File(
+                            label="上传 MRI 图像",
+                            file_types=[".png", ".jpg", ".jpeg", ".tif", ".tiff"],
+                            type="filepath",
+                        )
+                        input_preview = gr.Image(
+                            type="pil",
+                            label="上传图像预览",
+                            interactive=False,
+                        )
+                        preview_status = gr.Markdown("请上传一张 png、jpg、jpeg、tif 或 tiff 格式的 MRI 图像。")
+                        model_choice = gr.Dropdown(
+                            choices=AVAILABLE_MODELS,
+                            value=DEFAULT_MODEL,
+                            label="模型选择",
+                        )
+                        threshold = gr.Slider(
+                            minimum=0.05,
+                            maximum=0.95,
+                            value=0.5,
+                            step=0.05,
+                            label="分割阈值",
+                        )
+                        analyze_btn = gr.Button("开始分析", variant="primary")
 
-                gr.Markdown(
-                    """
+                        gr.Markdown(
+                            """
 本系统用于脑部 MRI 图像分割演示，可输出二值分割掩膜和基于预测结果的置信度指标。
 本系统仅用于学习、科研和简历项目演示，不作为临床诊断依据。
 """
+                        )
+
+                    with gr.Column(scale=8):
+                        gr.Markdown("### 分析结果")
+                        with gr.Row():
+                            original_view = gr.Image(type="pil", label="原始 MRI 图像")
+                            overlay_view = gr.Image(type="pil", label="分割叠加图")
+                        with gr.Row():
+                            mask_view = gr.Image(type="pil", label="预测分割掩膜")
+                            ground_truth_view = gr.Image(type="pil", label="真实标注 Mask")
+                        heatmap_view = gr.Image(type="pil", label="概率热力图")
+                        metrics_view = gr.HTML(label="预测结果摘要")
+
+                sample_paths = get_demo_sample_paths()
+                if sample_paths:
+                    sample_gallery = gr.Gallery(
+                        value=[str(path) for path in sample_paths],
+                        label="演示样例 MRI 切片",
+                        columns=6,
+                        rows=1,
+                        height=180,
+                        object_fit="contain",
+                        allow_preview=False,
+                    )
+                    sample_gallery.select(
+                        fn=select_demo_sample,
+                        outputs=[input_image, input_preview, preview_status],
+                    )
+
+            with gr.Tab("数据集质量检查"):
+                gr.Markdown(
+                    """
+### 数据集质量检查
+该功能用于验证 MRI 图像与真实 Mask 的路径、文件名、尺寸和空间对齐关系，避免错误数据配对影响训练与评估结果。
+"""
+                )
+                quality_run_btn = gr.Button("运行数据检查", variant="primary")
+                quality_status = gr.Markdown(INITIAL_SANITY_STATUS)
+                quality_summary = gr.HTML(
+                    value='<div class="metadata-panel">点击“运行数据检查”后显示完整统计。</div>'
+                )
+                quality_split_table = gr.Dataframe(
+                    value=[],
+                    headers=["数据划分", "样本数量"],
+                    datatype=["str", "number"],
+                    type="array",
+                    interactive=False,
+                    row_count=3,
+                    column_count=2,
+                    max_height=220,
+                    label="Train / Val / Exam 样本统计",
+                )
+                quality_gallery = gr.Gallery(
+                    value=[str(path) for path in INITIAL_SANITY_PATHS],
+                    label="Image + Ground Truth Mask 抽样叠加图",
+                    columns=3,
+                    rows=3,
+                    height=620,
+                    object_fit="contain",
+                    allow_preview=True,
+                )
+                gr.Markdown(
+                    """
+**说明：** Empty Mask 表示该 MRI 切片没有标注肿瘤区域，属于 Negative 样本，不等于数据错误。
+可疑对齐采用基础启发式规则筛查，出现警告时仍需要人工查看叠加图确认。
+"""
                 )
 
-            with gr.Column(scale=8):
-                gr.Markdown("### 分析结果")
-                with gr.Row():
-                    original_view = gr.Image(type="pil", label="原始 MRI 图像")
-                    overlay_view = gr.Image(type="pil", label="分割叠加图")
-                with gr.Row():
-                    mask_view = gr.Image(type="pil", label="预测分割掩膜")
-                    ground_truth_view = gr.Image(type="pil", label="真实标注 Mask")
-                with gr.Row():
-                    heatmap_view = gr.Image(type="pil", label="概率热力图")
-                metrics_view = gr.HTML(label="预测结果摘要")
+            with gr.Tab("Exam 整体评估"):
+                gr.Markdown(
+                    """
+### Exam 整体评估
+该功能在未参与训练的 exam 数据集上统一计算 Dice 和 IoU，并分别统计 Positive 与 Negative 样本表现。
 
-        sample_paths = get_demo_sample_paths()
-        if sample_paths:
-            sample_gallery = gr.Gallery(
-                value=[str(path) for path in sample_paths],
-                label="演示样例 MRI 切片",
-                columns=6,
-                rows=1,
-                height=180,
-                object_fit="contain",
-                allow_preview=False,
-            )
-            sample_gallery.select(
-                fn=select_demo_sample,
-                outputs=[input_image, input_preview, preview_status],
-            )
+**重点：** 总体指标会受到大量空 Mask 样本影响，Positive 指标更能反映模型对肿瘤区域的分割能力。
+"""
+                )
+                with gr.Row():
+                    eval_model_choice = gr.Dropdown(
+                        choices=EVAL_MODEL_CHOICES,
+                        value=DEFAULT_EVAL_MODEL,
+                        label="评估模型",
+                        scale=2,
+                    )
+                    eval_threshold = gr.Slider(
+                        minimum=0.05,
+                        maximum=0.95,
+                        value=INITIAL_EVAL_VALUES[5],
+                        step=0.05,
+                        label="分割阈值",
+                        scale=2,
+                    )
+                with gr.Row():
+                    eval_read_btn = gr.Button("读取最近评估结果")
+                    eval_run_btn = gr.Button("重新运行完整评估", variant="primary")
+
+                eval_status = gr.Markdown(INITIAL_EVAL_VALUES[0])
+                eval_summary = gr.HTML(value=INITIAL_EVAL_VALUES[1])
+                eval_metrics_table = gr.Dataframe(
+                    value=INITIAL_EVAL_VALUES[2],
+                    headers=["数据分组", "样本数", "平均 Dice", "平均 IoU"],
+                    datatype=["str", "number", "number", "number"],
+                    type="array",
+                    interactive=False,
+                    row_count=3,
+                    column_count=4,
+                    max_height=240,
+                    label="Exam 指标汇总",
+                )
+                eval_best_gallery = gr.Gallery(
+                    value=INITIAL_EVAL_VALUES[3],
+                    label="Positive Best 10",
+                    columns=2,
+                    rows=5,
+                    height=760,
+                    object_fit="contain",
+                    allow_preview=True,
+                )
+                eval_worst_gallery = gr.Gallery(
+                    value=INITIAL_EVAL_VALUES[4],
+                    label="Positive Worst 10",
+                    columns=2,
+                    rows=5,
+                    height=760,
+                    object_fit="contain",
+                    allow_preview=True,
+                )
 
         gr.Markdown(
             """
 ### 项目说明
-- 使用现有 `.pth` 权重进行深度学习推理，无需重新训练模型。
-- 包含医学图像预处理流程：格式标准化、尺寸调整、张量转换和模型匹配归一化。
-- 输出预测分割掩膜、概率热力图和分割叠加图，便于观察模型预测结果。
+- 使用现有 `.pth` 权重进行深度学习推理和评估，不会重新训练模型。
+- 数据检查与评估结果分别保存到 `sanity_checks/` 和 `evaluation_outputs/`。
 - 本地 Gradio 网页演示，适合中文简历项目展示和录屏讲解。
 - 本系统仅用于学习、科研和简历项目演示，不作为临床诊断依据。
 """
@@ -257,6 +549,30 @@ with gr.Blocks(title=APP_TITLE) as demo:
         inputs=[input_image],
         outputs=[input_preview, preview_status],
     )
+    quality_run_btn.click(
+        fn=run_dataset_check_web,
+        outputs=[quality_status, quality_summary, quality_split_table, quality_gallery],
+    )
+    evaluation_outputs = [
+        eval_status,
+        eval_summary,
+        eval_metrics_table,
+        eval_best_gallery,
+        eval_worst_gallery,
+        eval_threshold,
+    ]
+    eval_read_btn.click(
+        fn=read_latest_evaluation_web,
+        inputs=[eval_model_choice],
+        outputs=evaluation_outputs,
+    )
+    eval_run_btn.click(
+        fn=rerun_evaluation_web,
+        inputs=[eval_model_choice, eval_threshold],
+        outputs=evaluation_outputs,
+    )
+
+demo.queue()
 
 
 if __name__ == "__main__":
