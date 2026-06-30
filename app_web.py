@@ -29,6 +29,20 @@ DEFAULT_EVAL_MODEL = (
 )
 
 
+def format_display_path(path: str | Path) -> str:
+    """Format a filesystem path for display without exposing the project location."""
+    raw_path = str(path)
+    try:
+        candidate = Path(path)
+        resolved_path = candidate.resolve() if candidate.is_absolute() else (BASE_DIR / candidate).resolve()
+        return resolved_path.relative_to(BASE_DIR.resolve()).as_posix()
+    except (OSError, RuntimeError, TypeError, ValueError):
+        try:
+            return Path(path).name or raw_path
+        except (OSError, TypeError, ValueError):
+            return raw_path
+
+
 CSS = """
 .app-shell {
     max-width: 1280px;
@@ -235,7 +249,7 @@ def format_dataset_check_summary(summary: DatasetCheckSummary) -> str:
       <strong>检查结论：</strong>
       <span class="{status_class}"><strong>{summary.conclusion}</strong></span>
       <div class="note">{escape(summary.conclusion_detail)}</div>
-      <div class="note">详细报告：{escape(str(summary.report_path))}</div>
+      <div class="note">详细报告：{escape(format_display_path(summary.report_path))}</div>
     </div>
     <div class="metric-grid">{''.join(cards)}</div>
     """
@@ -276,10 +290,10 @@ def format_evaluation_summary(summary: ExamEvaluationSummary) -> str:
     return f"""
     <div class="metadata-panel">
       <div><strong>当前模型：</strong>{escape(summary.model_name)}</div>
-      <div><strong>Checkpoint：</strong>{escape(str(summary.checkpoint_path))}</div>
+      <div><strong>Checkpoint：</strong>{escape(format_display_path(summary.checkpoint_path))}</div>
       <div><strong>分割阈值：</strong>{summary.threshold:.2f}</div>
       <div><strong>评估时间：</strong>{escape(summary.evaluated_at)}</div>
-      <div><strong>指标文件：</strong>{escape(str(summary.metrics_path))}</div>
+      <div><strong>指标文件：</strong>{escape(format_display_path(summary.metrics_path))}</div>
     </div>
     <div class="metric-grid">{''.join(cards)}</div>
     """
