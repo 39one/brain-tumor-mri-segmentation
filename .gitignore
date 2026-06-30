@@ -1,30 +1,79 @@
+# IDE and local tooling
 .idea/
-*.log
-*.err
+.vscode/
+.agents/
+.codex/
 
+# Python caches and test artifacts
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Virtual environments and local secrets
 .venv/
 venv/
 env/
-.ipynb_checkpoints/
+.env
+.env.*
+!.env.example
 
+# Raw datasets and local reports
 brain_tumor_dataset/
 data/
 pdf/
 
+# Generated demo datasets and samples
+demo_datasets/train_samples/
+demo_datasets/val_samples/
+demo_datasets/exam_samples/
+demo_datasets/test_samples/
+demo_datasets/realworld_samples/
+demo_datasets/**/*.png
+demo_samples/
+!demo_datasets/README.md
+!demo_datasets/manifest.csv
+
+# Model weights and checkpoints
+checkpoints/
 *.pth
 *.pt
 *.ckpt
 
-.gradio/
+# Generated evaluation and runtime outputs
+evaluation_outputs/
+sanity_checks/
 outputs/
 results/
-checkpoints/
-demo_samples/
-sanity_checks/
-evaluation_outputs/
+.gradio/
 
-demo_datasets/**/*.png
-!demo_datasets/README.md
-!demo_datasets/manifest.csv
+# Logs and temporary files
+*.log
+*.err
+*.tmp
+*.temp
+*.bak
+*~
+
+# Demo videos, recordings, and large archives
+演示视频/
+videos/
+recordings/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.zip
+*.7z
+*.tar
+*.tar.gz
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
