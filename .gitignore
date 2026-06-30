@@ -28,15 +28,8 @@ data/
 pdf/
 
 # Generated demo datasets and samples
-demo_datasets/train_samples/
-demo_datasets/val_samples/
-demo_datasets/exam_samples/
-demo_datasets/test_samples/
-demo_datasets/realworld_samples/
-demo_datasets/**/*.png
+demo_datasets/
 demo_samples/
-!demo_datasets/README.md
-!demo_datasets/manifest.csv
 
 # Model weights and checkpoints
 checkpoints/
@@ -78,7 +71,7 @@ recordings/
 Thumbs.db
 Desktop.ini
 
-# Local legacy and notes
+# Local legacy files and documentation
 legacy/
 CLEANUP_REPORT.md
 CODE_STUDY_GUIDE.md

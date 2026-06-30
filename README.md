@@ -52,25 +52,14 @@
 ├── evaluate_exam.py                   # Exam 整体 Dice/IoU 与 Best/Worst 输出
 ├── check_dataset_pairs.py             # 数据配对、尺寸和基础对齐检查
 ├── unet_model.py                      # Simple U-Net 模型定义
-├── legacy/                            # 早期实验、调试和可视化脚本
-│   └── README.md                      # Legacy 脚本使用边界与注意事项
-├── LEGACY_FILES.md                    # 旧脚本逐文件用途和替代入口
-├── demo_datasets/
-│   ├── README.md                      # 数据划分说明（可提交）
-│   ├── manifest.csv                   # 数据清单与配对元数据（可提交）
-│   ├── train_samples/                 # 生成数据，不提交
-│   ├── val_samples/                   # 生成数据，不提交
-│   └── exam_samples/                  # 生成数据，不提交
-├── brain_tumor_dataset/               # 原始数据集，不提交
-├── checkpoints/                       # 训练权重，不提交
-├── evaluation_outputs/                # 评估 CSV 和图片，不提交
-├── sanity_checks/                     # 数据检查报告和图片，不提交
+├── demo_datasets/                    # 脚本生成的数据集目录，不提交
+│   ├── train_samples/
+│   ├── val_samples/
+│   └── exam_samples/
 ├── requirements.txt
 ├── run_web.md
 └── LICENSE
 ```
-
-早期训练、测试和可视化脚本统一保存在 `legacy/`，用于追踪实验过程，不属于当前主流程。具体用途和替代入口见 [LEGACY_FILES.md](LEGACY_FILES.md)。
 
 ## 环境安装
 
@@ -218,16 +207,13 @@ evaluation_outputs/resnet34_unet/
 - 核心源码：`app_web.py`、`inference.py`、数据整理、训练、检查和评估脚本。
 - 模型定义：`unet_model.py`。
 - 环境说明：`requirements.txt`。
-- 项目文档：`README.md`、`run_web.md`、学习和录屏说明文档。
-- 历史说明：`legacy/README.md` 和 `LEGACY_FILES.md`；`legacy/` 中脚本仅用于保留早期实验记录。
-- 数据说明：`demo_datasets/README.md`。
-- 数据元信息：`demo_datasets/manifest.csv`。该文件约 1.3 MB，仅包含路径和统计信息，不包含 MRI 像素数据。
+- 项目文档：`README.md`、`run_web.md`。
 - 开源协议：`LICENSE`。
 
 ### 不包含在仓库中
 
 - 原始数据：`brain_tumor_dataset/`、`data/`。
-- 生成的数据图片：`demo_datasets/train_samples/`、`val_samples/`、`exam_samples/`、`demo_samples/`。
+- 生成的数据目录：整个 `demo_datasets/` 和 `demo_samples/`；可通过 `prepare_demo_datasets.py` 在本地重新生成 `demo_datasets/`。
 - 模型权重：`checkpoints/`、`*.pth`、`*.pt`、`*.ckpt`。
 - 运行输出：`evaluation_outputs/`、`sanity_checks/`、`outputs/`、`results/`。
 - 日志和缓存：`*.log`、`*.err`、`__pycache__/`、`.pytest_cache/`、`.gradio/`。
