@@ -77,3 +77,12 @@ recordings/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Local legacy and notes
+legacy/
+CLEANUP_REPORT.md
+CODE_STUDY_GUIDE.md
+LEGACY_FILES.md
+PROJECT_FILE_AUDIT.md
+VIDEO_DEMO_GUIDE.md
+VIDEO_DEMO_SCRIPT.md
